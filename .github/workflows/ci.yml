@@ -40,4 +40,4 @@ jobs:
 
       - name: Check JavaScript syntax
         run: |
-          find . -path ./node_modules -prune -o -path ./.git -prune -o -name "*.js" -type f -print0 | xargs -0 -r -n1 node --check
+          git ls-files -z -- '*.js' | xargs -0 -r -n1 node --check
