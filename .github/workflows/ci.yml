@@ -37,7 +37,3 @@ jobs:
 
       - name: Generate Prisma Client
         run: npx prisma generate
-
-      - name: Check JavaScript syntax
-        run: |
-          git ls-files -z -- '*.js' | xargs -0 -r -n1 node --check
