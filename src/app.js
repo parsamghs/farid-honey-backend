@@ -7,6 +7,7 @@ import customersRoutes from './app-core/Customer-Routes.js';
 import adminRoutes from './app-core/Admin-Routes.js';
 
 const app = express();
+app.disable('x-powered-by');
 
 const allowedOrigins = new Set([
     'http://localhost:3000',
