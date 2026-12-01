@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SHA="${1:-}"
+[[ $# -eq 1 && "$SHA" =~ ^[0-9a-f]{40}$ ]] || {
+  echo "Usage: deploy-farid-honey <40-character commit SHA>" >&2
+  exit 1
+}
+
+# Only this root-owned, installed script is allowed through sudoers.
+# All repository and npm code runs with the application's user permissions.
+if [[ $(id -u) -eq 0 ]]; then
+  exec sudo -u adminp env HOME=/home/adminp PM2_HOME=/home/adminp/.pm2 \
+    /usr/local/sbin/deploy-farid-honey "$SHA"
+fi
+[[ $(id -un) == adminp ]] || { echo "Expected user adminp" >&2; exit 1; }
+export HOME=/home/adminp
+export PM2_HOME=/home/adminp/.pm2
+
+APP_DIR=/var/www/apps/backend
+REPO_URL=https://github.com/parsamghs/farid-honey-backend.git
+[[ $(realpath "$APP_DIR") == "$APP_DIR" ]] || exit 1
+test -f "$APP_DIR/.env.production"
+mkdir -p "$APP_DIR/.local"
+
+exec 9>"$APP_DIR/.local/deploy.lock"
+flock -n 9 || { echo "Another backend deployment is running" >&2; exit 1; }
+
+RELEASE_DIR=$(mktemp -d /tmp/farid-honey-deploy.XXXXXX)
+cleanup() {
+  if [[ "$RELEASE_DIR" == /tmp/farid-honey-deploy.* && -d "$RELEASE_DIR" && ! -L "$RELEASE_DIR" ]]; then
+    rm -rf -- "$RELEASE_DIR"
+  fi
+}
+trap cleanup EXIT
+
+echo "Downloading tested backend commit: $SHA"
+git clone --no-checkout --single-branch --branch main "$REPO_URL" "$RELEASE_DIR"
+git -C "$RELEASE_DIR" merge-base --is-ancestor "$SHA" origin/main
+git -C "$RELEASE_DIR" checkout --detach "$SHA"
+
+echo "Updating backend files as $(id -un)"
+rsync -a --delete \
+  --exclude='.git/' \
+  --exclude='.env*' \
+  --exclude='.pm2/' \
+  --exclude='node_modules/' \
+  --exclude='generated/prisma/' \
+  --exclude='.local/' \
+  "$RELEASE_DIR/" "$APP_DIR/"
+
+cd "$APP_DIR"
+npm ci --ignore-scripts
+set -a
+source .env.production
+set +a
+# Keep PM2's user and state directory independent of application settings.
+export HOME=/home/adminp
+export PM2_HOME=/home/adminp/.pm2
+export NODE_ENV=production
+npx --no-install prisma generate
+npx --no-install prisma migrate deploy
+pm2 restart backend --update-env
+
+for attempt in {1..15}; do
+  if curl --fail --silent --show-error --max-time 5 \
+    -o /dev/null http://127.0.0.1:3000/api/customer/products/get-products; then
+    pm2 save
+    echo "Backend deployment succeeded: $SHA (user adminp)"
+    exit 0
+  fi
+  sleep 2
+done
+echo "Backend HTTP check failed" >&2
+exit 1

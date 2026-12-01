@@ -44,6 +44,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 20
+    concurrency:
+      group: backend-production
+      cancel-in-progress: false
 
     steps:
       - name: Configure SSH
@@ -70,12 +74,16 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SHA: ${{ github.sha }}
         run: |
+          set -eu
           ssh \
             -i ~/.ssh/id_ed25519 \
             -p "$DEPLOY_PORT" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile=~/.ssh/known_hosts \
             "$DEPLOY_USER@$DEPLOY_HOST" \
-            'sudo -n /usr/local/sbin/deploy-farid-honey'
+            "sudo -n /usr/local/sbin/deploy-farid-honey $DEPLOY_SHA"
